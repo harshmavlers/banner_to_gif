@@ -1,0 +1,137 @@
+async function readBanners(files) {
+  const results = [];
+  let size = 0;
+  for (const file of files) {
+    const zip = await JSZip.loadAsync(file);
+    for (const entry of Object.values(zip.files)) {
+      if (entry.dir) continue;
+      size += entry._data.uncompressedSize;
+      if (size > 128*1024*1024) throw Error('Expanded files exceed 128 MB.');
+      if (!/(^|\/)index\.html$/i.test(entry.name) || entry.name.startsWith('__MACOSX/')) continue;
+      const dir = (entry.name.split('/').at(-2) || file.name.slice(0,-4)).replace(/[^a-z0-9_. -]/gi,'_');
+      const html = await entry.async('string');
+      const dims = dir.match(/(\d+)x(\d+)/i) || html.match(/width\s*=\s*(\d+),\s*height\s*=\s*(\d+)/i);
+      const width = Number(dims?.[1]), height = Number(dims?.[2]);
+      if (!width || !height || width*height>2073600 || Math.max(width,height)>4096)
+        throw Error('Check dimensions for '+dir+' (use WxH or ad.size).');
+      if (results.some(b=>b.dir===dir)) throw Error('Duplicate banner name: '+dir);
+      results.push({dir,width,height,html,zip,path:entry.name});
+    }
+  }
+  if (!results.length) throw Error('No index.html found.');
+  return results;
+}
+
+async function bannerDocument({html,zip,path}) {
+  const types = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp',
+    svg:'image/svg+xml',woff:'font/woff',woff2:'font/woff2',ttf:'font/ttf',js:'text/javascript',css:'text/css'};
+  const local = (ref,base) => {
+    const url = new URL(ref,'https://banner.invalid/'+base);
+    return url.hostname==='banner.invalid' && zip.file(decodeURIComponent(url.pathname.slice(1)));
+  };
+  async function asset(ref,base) {
+    if (/^(data:|#)/i.test(ref)) return ref;
+    const file = local(ref,base);
+    if (!file) throw Error('Include this asset in the ZIP: '+ref);
+    const mime = types[file.name.split('.').pop().toLowerCase()] || 'application/octet-stream';
+    return 'data:'+mime+';base64,'+await file.async('base64');
+  }
+  async function styles(css,base) {
+    for (const [match,ref] of css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi))
+      css = css.replace(match,'url("'+await asset(ref,base)+'")');
+    return css;
+  }
+  const doc = new DOMParser().parseFromString(html,'text/html');
+  doc.querySelectorAll('base,meta[http-equiv],link:not([rel="stylesheet"])').forEach(el=>el.remove());
+  for (const link of doc.querySelectorAll('link[rel="stylesheet"]')) {
+    const file = local(link.getAttribute('href'),path);
+    if (!file) throw Error('Bundle stylesheets locally.');
+    const style = doc.createElement('style');
+    style.textContent = await styles(await file.async('string'),file.name);
+    link.replaceWith(style);
+  }
+  for (const style of doc.querySelectorAll('style')) style.textContent = await styles(style.textContent,path);
+  for (const el of doc.querySelectorAll('[style]')) el.setAttribute('style',await styles(el.getAttribute('style'),path));
+  for (const el of doc.querySelectorAll('img[src],script[src]')) {
+    const ref = el.getAttribute('src');
+    el.removeAttribute('integrity');
+    el.src = /(^|\/)gsap(\.min)?\.js([?#]|$)/i.test(ref) && !local(ref,path)
+      ? await library('gsap.min.js') : await asset(ref,path);
+  }
+  const policy = "default-src 'none'; script-src data: 'unsafe-inline'; style-src data: 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src about:; form-action 'none'; base-uri 'none'";
+  return '<!doctype html><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+
+    '<script src="'+await library('html-to-image.js')+'"></script><script src="'+await library('capture.js')+'"></script>'+
+    doc.head.innerHTML+doc.body.outerHTML;
+}
+
+const libraryCache = new Map();
+function library(name) {
+  if (!libraryCache.has(name)) libraryCache.set(name,fetch(name).then(async response=>{
+    if (!response.ok) throw Error('Missing '+name);
+    return new Promise((resolve,reject)=>{
+      const reader = new FileReader();
+      reader.onload = ()=>resolve(reader.result);
+      reader.onerror = reject;
+      response.blob().then(blob=>reader.readAsDataURL(new Blob([blob],{type:'text/javascript'})),reject);
+    });
+  }));
+  return libraryCache.get(name);
+}
+
+async function renderBanner(banner, settings, signal) {
+  const {width,height} = banner;
+  const {fps,colors,lossy,maxDuration,repeatDelay} = settings;
+  const frame = document.createElement('iframe');
+  frame.sandbox = 'allow-scripts';
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;border:0;pointer-events:none';
+  frame.width = width;
+  frame.height = height;
+  frame.srcdoc = await bannerDocument(banner);
+  signal.throwIfAborted();
+  const worker = new Worker('encoder.js',{type:'module'});
+  document.body.append(frame);
+  try {
+    return await new Promise((resolve,reject)=>{
+      let count,hold,index=0,timer;
+      const request = () => {
+        clearTimeout(timer);
+        timer = setTimeout(()=>reject(Error('Banner timed out. Check scripts and assets.')),30000);
+        frame.contentWindow.postMessage({width,height,time:index/fps},'*');
+      };
+      const receive = ({source,data}) => {
+        if (source!==frame.contentWindow || !data) return;
+        if (data.error) return reject(Error(String(data.error)));
+        if (!count && typeof data.duration==='number') {
+          const seconds = Math.min(60,maxDuration || data.duration || 15);
+          count = Math.max(1,Math.round(seconds*fps));
+          hold = repeatDelay ?? (maxDuration ? 0 : data.hold);
+          request();
+        } else if (count && data.pixels instanceof Uint8ClampedArray && data.pixels.length===width*height*4) {
+          const last = index===count-1;
+          const delay = 10*(Math.round((index+1)*100/fps)-Math.round(index*100/fps))+(last?hold*1000:0);
+          worker.postMessage({pixels:data.pixels,width,height,colors,lossy,delay,last},[data.pixels.buffer]);
+        }
+      };
+      worker.onmessage = ({data})=>{
+        index++;
+        if (index%20===0 || data) appendLog(banner.dir+' · '+index+'/'+count+' frames','dim');
+        if (data) resolve(data);
+        else request();
+      };
+      worker.onerror = e=>reject(Error(e.message || 'GIF encoding failed'));
+      const cancel = ()=>reject(Error('Conversion cancelled'));
+      signal.addEventListener('abort',cancel);
+      window.addEventListener('message',receive);
+      timer = setTimeout(()=>reject(Error('Banner failed to load.')),30000);
+      frame.cleanup = ()=>{
+        clearTimeout(timer);
+        signal.removeEventListener('abort',cancel);
+        window.removeEventListener('message',receive);
+      };
+    });
+  } finally {
+    frame.cleanup?.();
+    frame.remove();
+    worker.terminate();
+  }
+}
