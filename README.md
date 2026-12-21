@@ -13,5 +13,5 @@ execute locally inside sandboxed frames. Include index.html, local scripts,
 styles and images. Specify dimensions in the folder or ZIP name (300x250)
 or an ad.size meta tag. Standard gsap.min.js CDN references use the bundled copy.
 External dependencies, dynamic file loading and complex canvas or video animations
-may fail. Check the preview. Browser encoding uses palette quantization and color
-rounding and may produce larger files than the Docker version.
+may fail. Check the preview. Browser encoding uses a shared palette and transparent
+deltas and may produce larger files than the Docker version.

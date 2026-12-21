@@ -92,11 +92,12 @@ async function renderBanner(banner, settings, signal) {
   document.body.append(frame);
   try {
     return await new Promise((resolve,reject)=>{
-      let count,hold,index=0,timer;
+      let count,hold,index=0,timer,preview=false,sampleCount;
       const request = () => {
         clearTimeout(timer);
         timer = setTimeout(()=>reject(Error('Banner timed out. Check scripts and assets.')),30000);
-        frame.contentWindow.postMessage({width,height,time:index/fps},'*');
+        const position = preview ? Math.round(index*(count-1)/(sampleCount-1)) : index;
+        frame.contentWindow.postMessage({width,height,time:position/fps},'*');
       };
       const receive = ({source,data}) => {
         if (source!==frame.contentWindow || !data) return;
@@ -104,16 +105,26 @@ async function renderBanner(banner, settings, signal) {
         if (!count && typeof data.duration==='number') {
           const seconds = Math.min(60,maxDuration || data.duration || 15);
           count = Math.max(1,Math.round(seconds*fps));
+          // For large exports, sample first instead of buffering all decoded frames.
+          preview = count*width*height*4 > 128*1024*1024;
+          sampleCount = preview ? Math.min(24,count) : count;
+          if (preview) appendLog('Sampling banner colors…','dim');
           hold = repeatDelay ?? (maxDuration ? 0 : data.hold);
           request();
         } else if (count && data.pixels instanceof Uint8ClampedArray && data.pixels.length===width*height*4) {
-          const last = index===count-1;
+          const last = !preview && index===count-1;
           const delay = 10*(Math.round((index+1)*100/fps)-Math.round(index*100/fps))+(last?hold*1000:0);
-          worker.postMessage({pixels:data.pixels,width,height,colors,lossy,delay,last},[data.pixels.buffer]);
+          worker.postMessage({pixels:data.pixels,width,height,colors,lossy,delay,last,preview,sampleCount,
+            endSamples:index===sampleCount-1},[data.pixels.buffer]);
         }
       };
       worker.onmessage = ({data})=>{
         index++;
+        if (preview) {
+          if (index===sampleCount) { index=0; preview=false; }
+          request();
+          return;
+        }
         if (index%20===0 || data) appendLog(banner.dir+' · '+index+'/'+count+' frames','dim');
         if (data) resolve(data);
         else request();

@@ -352,7 +352,7 @@ convertBtn.addEventListener('click', async () => {
   // Clear log
   clearLogBtn.click();
   appendLog(`🚀 Starting conversion — target: ${payload.target}`, 'ok');
-  appendLog(`   FPS: ${payload.fps}  ·  Colors: ${payload.colors}  ·  Color rounding: ${payload.lossy}${payload.maxDuration ? `  ·  Duration: ${payload.maxDuration}s` : ''}${payload.repeatDelay != null ? `  ·  Hold: ${payload.repeatDelay}s` : ''}`, 'dim');
+  appendLog(`   FPS: ${payload.fps}  ·  Colors: ${payload.colors}  ·  Change tolerance: ${payload.lossy}${payload.maxDuration ? `  ·  Duration: ${payload.maxDuration}s` : ''}${payload.repeatDelay != null ? `  ·  Hold: ${payload.repeatDelay}s` : ''}`, 'dim');
   appendLog('─'.repeat(58), 'dim');
 
   // Update UI
