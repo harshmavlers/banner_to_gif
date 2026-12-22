@@ -55,13 +55,22 @@ async function bannerDocument({html,zip,path}) {
   for (const el of doc.querySelectorAll('img[src],script[src]')) {
     const ref = el.getAttribute('src');
     el.removeAttribute('integrity');
-    el.src = /(^|\/)gsap(\.min)?\.js([?#]|$)/i.test(ref) && !local(ref,path)
-      ? await library('gsap.min.js') : await asset(ref,path);
+    const bundled = el.tagName === 'SCRIPT' && !local(ref,path) && gsapLibrary(ref);
+    el.src = bundled ? await library(bundled) : await asset(ref,path);
   }
   const policy = "default-src 'none'; script-src data: 'unsafe-inline'; style-src data: 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src about:; form-action 'none'; base-uri 'none'";
   return '<!doctype html><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+
     '<script src="'+await library('html-to-image.js')+'"></script><script src="'+await library('capture.js')+'"></script>'+
     doc.head.innerHTML+doc.body.outerHTML;
+}
+
+function gsapLibrary(ref) {
+  const url = new URL(ref, 'https://banner.invalid/');
+  if (url.hostname === 's0.2mdn.net' &&
+      url.pathname === '/ads/studio/cached_libs/gsap_3.11.5_min.js') {
+    return 'gsap_3.11.5_min.js';
+  }
+  if (/\/gsap(\.min)?\.js$/i.test(url.pathname)) return 'gsap.min.js';
 }
 
 const libraryCache = new Map();

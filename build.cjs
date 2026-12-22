@@ -5,3 +5,4 @@ for (const file of ['index.html','app.js','styles.css','convert.js','encoder.js'
   'node_modules/gifenc/dist/gifenc.esm.js','node_modules/gsap/dist/gsap.min.js']) {
   fs.copyFileSync(file,'dist/'+file.split('/').pop());
 }
+fs.copyFileSync('node_modules/gsap-3115/dist/gsap.min.js','dist/gsap_3.11.5_min.js');
