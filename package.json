@@ -1,1 +1,1 @@
-{"name":"banner-static","private":true,"scripts":{"build":"node build.cjs"},"dependencies":{"gifenc":"^1.0.3","gsap":"^3.15.1","gsap-3115":"npm:gsap@3.11.5","html-to-image":"^2.0.1","jszip":"^3.10.2"}}
+{"name":"banner-static","private":true,"scripts":{"build":"node build.cjs"},"dependencies":{"gifenc":"^1.0.3","gsap":"^3.15.1","gsap-3115":"npm:gsap@3.11.5","html-to-image":"^2.0.1","jquery":"3.7.1","jszip":"^3.10.2"}}

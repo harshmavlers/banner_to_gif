@@ -55,7 +55,7 @@ async function bannerDocument({html,zip,path}) {
   for (const el of doc.querySelectorAll('img[src],script[src]')) {
     const ref = el.getAttribute('src');
     el.removeAttribute('integrity');
-    const bundled = el.tagName === 'SCRIPT' && !local(ref,path) && gsapLibrary(ref);
+    const bundled = el.tagName === 'SCRIPT' && !local(ref,path) && bundledScript(ref);
     el.src = bundled ? await library(bundled) : await asset(ref,path);
   }
   const policy = "default-src 'none'; script-src data: 'unsafe-inline'; style-src data: 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src about:; form-action 'none'; base-uri 'none'";
@@ -64,8 +64,18 @@ async function bannerDocument({html,zip,path}) {
     doc.head.innerHTML+doc.body.outerHTML;
 }
 
-function gsapLibrary(ref) {
+function bundledScript(ref) {
   const url = new URL(ref, 'https://banner.invalid/');
+  const jqueryPaths = new Map([
+    ['ajax.googleapis.com', '/ajax/libs/jquery/3.7.1/jquery'],
+    ['code.jquery.com', '/jquery-3.7.1'],
+    ['cdnjs.cloudflare.com', '/ajax/libs/jquery/3.7.1/jquery'],
+    ['cdn.jsdelivr.net', '/npm/jquery@3.7.1/dist/jquery']
+  ]);
+  const jquery = jqueryPaths.get(url.hostname);
+  if (jquery && (url.pathname === jquery+'.min.js' || url.pathname === jquery+'.js')) {
+    return 'jquery-3.7.1.min.js';
+  }
   if (url.hostname === 's0.2mdn.net' &&
       url.pathname === '/ads/studio/cached_libs/gsap_3.11.5_min.js') {
     return 'gsap_3.11.5_min.js';

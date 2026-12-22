@@ -6,3 +6,4 @@ for (const file of ['index.html','app.js','styles.css','convert.js','encoder.js'
   fs.copyFileSync(file,'dist/'+file.split('/').pop());
 }
 fs.copyFileSync('node_modules/gsap-3115/dist/gsap.min.js','dist/gsap_3.11.5_min.js');
+fs.copyFileSync('node_modules/jquery/dist/jquery.min.js','dist/jquery-3.7.1.min.js');
