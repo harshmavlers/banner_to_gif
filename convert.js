@@ -3,14 +3,20 @@ async function readBanners(files) {
   let size = 0;
   for (const file of files) {
     const zip = await JSZip.loadAsync(file);
-    for (const entry of Object.values(zip.files)) {
+    const entries = Object.values(zip.files).filter(entry => !entry.name.startsWith('__MACOSX/'));
+    const pages = entries.filter(entry => !entry.dir && /\.html?$/i.test(entry.name));
+    for (const entry of entries) {
       if (entry.dir) continue;
       size += entry._data.uncompressedSize;
       if (size > 128*1024*1024) throw Error('Expanded files exceed 128 MB.');
-      if (!/(^|\/)index\.html$/i.test(entry.name) || entry.name.startsWith('__MACOSX/')) continue;
-      const dir = (entry.name.split('/').at(-2) || file.name.slice(0,-4)).replace(/[^a-z0-9_. -]/gi,'_');
+      if (!pages.includes(entry)) continue;
       const html = await entry.async('string');
-      const dims = dir.match(/(\d+)x(\d+)/i) || html.match(/width\s*=\s*(\d+),\s*height\s*=\s*(\d+)/i);
+      const gwd = /<gwd-(?:page|google-ad|genericad)\b/i.test(html);
+      if (!/(^|\/)index\.html$/i.test(entry.name) && !gwd && pages.length !== 1) continue;
+      const dir = (entry.name.split('/').at(-2) || file.name.slice(0,-4)).replace(/[^a-z0-9_. -]/gi,'_');
+      const dims = dir.match(/(\d+)x(\d+)/i) || html.match(/width\s*=\s*(\d+),\s*height\s*=\s*(\d+)/i)
+        || entry.name.match(/(\d+)x(\d+)/i)
+        || (gwd && html.match(/\.gwd-page-size\s*\{[^}]*?width:\s*(\d+)px;[^}]*?height:\s*(\d+)px/i));
       const width = Number(dims?.[1]), height = Number(dims?.[2]);
       if (!width || !height || width*height>2073600 || Math.max(width,height)>4096)
         throw Error('Check dimensions for '+dir+' (use WxH or ad.size).');
@@ -18,7 +24,7 @@ async function readBanners(files) {
       results.push({dir,width,height,html,zip,path:entry.name});
     }
   }
-  if (!results.length) throw Error('No index.html found.');
+  if (!results.length) throw Error('No banner HTML file found.');
   return results;
 }
 
@@ -52,8 +58,14 @@ async function bannerDocument({html,zip,path}) {
   }
   for (const style of doc.querySelectorAll('style')) style.textContent = await styles(style.textContent,path);
   for (const el of doc.querySelectorAll('[style]')) el.setAttribute('style',await styles(el.getAttribute('style'),path));
+  for (const el of doc.querySelectorAll('gwd-image[source],gwd-img[source],[data-gwd-source]')) {
+    const attr = el.hasAttribute('data-gwd-source') ? 'data-gwd-source' : 'source';
+    const ref = el.getAttribute(attr);
+    if (ref) el.setAttribute(attr,await asset(ref,path));
+  }
   for (const el of doc.querySelectorAll('img[src],script[src]')) {
     const ref = el.getAttribute('src');
+    if (!ref && el.hasAttribute('data-gwd-source')) continue;
     el.removeAttribute('integrity');
     const bundled = el.tagName === 'SCRIPT' && !local(ref,path) && bundledScript(ref);
     el.src = bundled ? await library(bundled) : await asset(ref,path);
@@ -66,20 +78,9 @@ async function bannerDocument({html,zip,path}) {
 
 function bundledScript(ref) {
   const url = new URL(ref, 'https://banner.invalid/');
-  const jqueryPaths = new Map([
-    ['ajax.googleapis.com', '/ajax/libs/jquery/3.7.1/jquery'],
-    ['code.jquery.com', '/jquery-3.7.1'],
-    ['cdnjs.cloudflare.com', '/ajax/libs/jquery/3.7.1/jquery'],
-    ['cdn.jsdelivr.net', '/npm/jquery@3.7.1/dist/jquery']
-  ]);
-  const jquery = jqueryPaths.get(url.hostname);
-  if (jquery && (url.pathname === jquery+'.min.js' || url.pathname === jquery+'.js')) {
-    return 'jquery-3.7.1.min.js';
-  }
-  if (url.hostname === 's0.2mdn.net' &&
-      url.pathname === '/ads/studio/cached_libs/gsap_3.11.5_min.js') {
-    return 'gsap_3.11.5_min.js';
-  }
+  if (!['https:', 'http:'].includes(url.protocol)) return;
+  const key = url.host + url.pathname;
+  if (Object.hasOwn(bannerScripts,key)) return bannerScripts[key];
   if (/\/gsap(\.min)?\.js$/i.test(url.pathname)) return 'gsap.min.js';
 }
 
